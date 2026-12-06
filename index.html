@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>THE GAME OF フラフラ | ベーマガ再現</title>
+<style>
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0;background:#101014;color:#eee;font-family:"Hiragino Kaku Gothic ProN",sans-serif;display:flex;flex-direction:column;align-items:center;padding:8px;}
+  h1{font-size:17px;margin:4px 0 2px;letter-spacing:1px;}
+  .sub{font-size:11px;color:#aaa;margin-bottom:6px;text-align:center;}
+  #wrap{width:100%;max-width:640px;}
+  canvas{width:100%;height:auto;background:#000;display:block;border:1px solid #333;}
+  .row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;justify-content:center;align-items:center;}
+  select,button{background:#222;color:#eee;border:1px solid #555;border-radius:8px;padding:8px 10px;font-size:14px;}
+  button:active{background:#444;}
+  #startBtn{background:#0055aa;border-color:#3388dd;font-weight:bold;padding:10px 22px;}
+  .wins{font-size:13px;}
+  .wins .b{color:#33ccff;} .wins .y{color:#ffee33;}
+  .pads{display:flex;gap:8px;margin-top:10px;}
+  .pad{flex:1;border:1px solid #333;border-radius:10px;padding:8px;}
+  .pad .name{text-align:center;font-weight:bold;font-size:14px;margin-bottom:6px;}
+  .pad.blue .name{color:#33ccff;} .pad.yellow .name{color:#ffee33;}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;}
+  .grid button{font-size:20px;padding:14px 0;touch-action:none;user-select:none;-webkit-user-select:none;}
+  .grid .empty{visibility:hidden;}
+  .help{font-size:12px;color:#bbb;line-height:1.7;margin-top:10px;max-width:640px;}
+  .help b.b{color:#33ccff;} .help b.y{color:#ffee33;}
+  kbd{background:#333;border-radius:4px;padding:1px 6px;font-family:monospace;}
+</style>
+</head>
+<body>
+<h1>THE GAME OF フラフラ</h1>
+<div class="sub">マイコンBASICマガジン 1989年12月号 pp.161-162 / PC-9801 (N88-DISK BASIC(86)) / 宮崎光樹<br>2人用・白熱アクション — 相手を自分の線にぶつけさせれば勝ち</div>
+<div id="wrap">
+  <canvas id="cv" width="640" height="400"></canvas>
+  <div class="row">
+    <button id="startBtn">▶ スタート (Space)</button>
+    <label>対戦 <select id="modeSel">
+      <option value="2p">2人対戦（原作）</option>
+      <option value="cpuY">1人：青 vs CPU黄</option>
+      <option value="cpuB">1人：黄 vs CPU青</option>
+    </select></label>
+    <label>当たり判定 <select id="judgeSel">
+      <option value="std">原作 M=-1,N=1</option>
+      <option value="strict">きびしい M=-2,N=2</option>
+      <option value="loose">ゆるい M=0,N=1</option>
+    </select></label>
+  </div>
+  <div class="row wins">勝敗　<span class="b">■青 <span id="winB">0</span>勝</span>　<span class="y">■黄 <span id="winY">0</span>勝</span>　<button id="resetWins">リセット</button></div>
+  <div class="pads">
+    <div class="pad blue"><div class="name">青（左側）</div><div class="grid">
+      <span class="empty"></span><button data-p="blu" data-d="up">↑</button><span class="empty"></span>
+      <button data-p="blu" data-d="left">←</button><button data-p="blu" data-d="down">↓</button><button data-p="blu" data-d="right">→</button>
+    </div></div>
+    <div class="pad yellow"><div class="name">黄（右側）</div><div class="grid">
+      <span class="empty"></span><button data-p="yel" data-d="up">↑</button><span class="empty"></span>
+      <button data-p="yel" data-d="left">←</button><button data-p="yel" data-d="down">↓</button><button data-p="yel" data-d="right">→</button>
+    </div></div>
+  </div>
+  <div class="help">
+    <b class="b">青</b>：<kbd>W</kbd>上 <kbd>A</kbd>左 <kbd>D</kbd>右 <kbd>X</kbd>/<kbd>S</kbd>下（原作キー）<br>
+    <b class="y">黄</b>：テンキー <kbd>8</kbd>上 <kbd>4</kbd>左 <kbd>6</kbd>右 <kbd>2</kbd>/<kbd>5</kbd>下（原作キー）／ 矢印キーでも操作可<br>
+    同じキーを押し続けるとどんどん加速し、反対キーを押すと減速します。速度が x=0,y=0 だと止まります。速度は画面上部に表示。<br>
+    自分の線にぶつかってもOK。壁と相手の線にぶつかると負け。相手と交わる角度・速度によってはスリ抜けることもあります（原作どおり）。<br>
+    原作にBGM・効果音はありません（リストに音の命令なし）。当たり判定の変更は原作記事で作者が勧めた遊びかたです。
+  </div>
+</div>
+<script>
+'use strict';
+/* THE GAME OF フラフラ (PC-9801, ベーマガ1989年12月号, 宮崎光樹) core logic
+   Original BASIC lines 380-960 reproduced. Colours: 1=wall, 5=blue trail, 6=yellow trail.
+   BASIC truth value is -1, which is why lines 550-580 signs look inverted:
+     550 SX=SX-(A=191)+(A=239)  -> A=191: SX+1 (right/6), A=239: SX-1 (left/4)
+     570 SY=SY+(A=254)-(A=251)-(A=223) -> 254: SY-1 (up/8), 251: SY+1 (down/2), 223: SY+1 (down/5)
+     560 TX=TX-(B=239)+(B=253)  -> B=239: TX+1 (right/D), B=253: TX-1 (left/A)
+     580 TY=TY+(B=127)-(B=247)-(B=254) -> 127: TY-1 (up/W), 247: TY+1 (down/X), 254: TY+1 (down/S)
+*/
+const W = 640, H = 400;
+function newGrid() {
+  const g = new Uint8Array(W * H);
+  // 420-450: three colour-1 box outlines, interior filled colour 0
+  const box = (x0, y0, x1, y1, c) => {
+    for (let x = x0; x <= x1; x++) { g[y0 * W + x] = c; g[y1 * W + x] = c; }
+    for (let y = y0; y <= y1; y++) { g[y * W + x0] = c; g[y * W + x1] = c; }
+  };
+  box(0, 15, 639, 399, 1); box(1, 16, 638, 398, 1); box(2, 17, 637, 397, 1);
+  return g;
+}
+function point(g, x, y) {
+  if (x < 0 || x >= W || y < 0 || y >= H) return -1;
+  return g[y * W + x];
+}
+function bresenham(x0, y0, x1, y1, fn) {
+  let dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+  let sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+  for (;;) {
+    fn(x0, y0);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) { err -= dy; x0 += sx; }
+    if (e2 < dx) { err += dx; y0 += sy; }
+  }
+}
+function createGame(opts = {}) {
+  const M = opts.M !== undefined ? opts.M : -1;   // line 400 M=-1:N=1
+  const N = opts.N !== undefined ? opts.N : 1;
+  const s = {
+    grid: newGrid(), M, N, over: false, winner: null, loser: null, tick: 0,
+    // 380: yellow (right)   390: blue (left)
+    yel: { x: 400, y: 290, vx: 0, vy: -1, px: 400, py: 290, color: 6 },
+    blu: { x: 240, y: 290, vx: 0, vy: -1, px: 240, py: 290, color: 5 },
+    explosion: null,
+  };
+  return s;
+}
+/* input: {yel:{x:-1..1,y:-1..1}, blu:{...}} = velocity change this tick (holding a key adds +-1 per tick) */
+function step(s, input) {
+  if (s.over) return s;
+  const Y = s.yel, B = s.blu;
+  Y.vx += input.yel.x; Y.vy += input.yel.y;
+  B.vx += input.blu.x; B.vy += input.blu.y;
+  Y.x += Y.vx; Y.y += Y.vy;          // 590
+  B.x += B.vx; B.y += B.vy;          // 600
+  if (Y.x <= 1) Y.x = 1; else if (Y.x >= 638) Y.x = 638;   // 610
+  if (B.x <= 1) B.x = 1; else if (B.x >= 638) B.x = 638;   // 620
+  if (Y.y <= 16) Y.y = 16; else if (Y.y >= 398) Y.y = 398; // 630
+  if (B.y <= 16) B.y = 16; else if (B.y >= 398) B.y = 398; // 640
+  const die = (who) => {
+    s.over = true; s.loser = who;
+    s.winner = who === 'yel' ? 'blu' : 'yel';
+    const c = who === 'yel' ? Y : B;
+    s.explosion = { x: c.x, y: c.y };   // 840: blue died -> explosion at (V,W); 850: at (X,Y)
+  };
+  if (point(s.grid, Y.x, Y.y) === 1) { die('yel'); return s; }  // 650 -> 850 青の勝ち
+  if (point(s.grid, B.x, B.y) === 1) { die('blu'); return s; }  // 660 -> 840 黄色の勝ち
+  for (let i = s.M; i <= s.N; i++) for (let j = s.M; j <= s.N; j++) {  // 670-720
+    if (point(s.grid, Y.x + i, Y.y + j) === 5) { die('yel'); return s; } // 690
+    if (point(s.grid, B.x + i, B.y + j) === 6) { die('blu'); return s; } // 700
+  }
+  bresenham(Y.x, Y.y, Y.px, Y.py, (x, y) => { if (x >= 0 && x < W && y >= 0 && y < H) s.grid[y * W + x] = 6; }); // 730
+  Y.px = Y.x; Y.py = Y.y;
+  bresenham(B.x, B.y, B.px, B.py, (x, y) => { if (x >= 0 && x < W && y >= 0 && y < H) s.grid[y * W + x] = 5; }); // 740
+  B.px = B.x; B.py = B.y;
+  s.tick++;
+  return s;
+}
+/* Simple CPU driver (web-only extra, not in the original): picks the +-1 accel
+   that keeps the longest clear run ahead, avoiding wall and opponent trail. */
+function cpuInput(s, meKey) {
+  const me = s[meKey], foeColor = meKey === 'yel' ? 5 : 6;
+  let best = { x: 0, y: 0 }, bestScore = -1e18;
+  for (let ax = -1; ax <= 1; ax++) for (let ay = -1; ay <= 1; ay++) {
+    const vx = me.vx + ax, vy = me.vy + ay;
+    let x = me.x + vx, y = me.y + vy;
+    if (x <= 1) x = 1; else if (x >= 638) x = 638;
+    if (y <= 16) y = 16; else if (y >= 398) y = 398;
+    let score = 0;
+    if (point(s.grid, x, y) === 1) score -= 100000;
+    let near = false;
+    for (let i = s.M; i <= s.N; i++) for (let j = s.M; j <= s.N; j++)
+      if (point(s.grid, x + i, y + j) === foeColor) near = true;
+    if (near) score -= 100000;
+    // raycast ahead
+    let d = 0, cx = x, cy = y;
+    const stepx = Math.sign(vx), stepy = Math.sign(vy);
+    const stride = Math.max(Math.abs(vx), Math.abs(vy), 1);
+    for (let t = 0; t < 48; t++) {
+      cx += stepx * Math.max(1, Math.round(Math.abs(vx) / stride));
+      cy += stepy * Math.max(1, Math.round(Math.abs(vy) / stride));
+      if (cx < 3 || cx > 636 || cy < 18 || cy > 396) break;
+      const c = point(s.grid, cx, cy);
+      if (c === 1 || c === foeColor) break;
+      d++;
+    }
+    score += d * 10;
+    score -= Math.max(0, Math.abs(vx) - 5) * 30 + Math.max(0, Math.abs(vy) - 5) * 30;
+    if (vx === 0 && vy === 0) score -= 50;
+    score += Math.random() * 2;
+    if (score > bestScore) { bestScore = score; best = { x: ax, y: ay }; }
+  }
+  return best;
+}
+if (typeof module !== 'undefined') module.exports = { createGame, step, cpuInput, point, W, H };
+
+</script>
+<script>
+(function(){
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+const PALETTE=['#000000','#0000ee','#ee0000','#ee00ee','#00ee00','#00eeee','#eeee00','#eeeeee'];
+let save={winsB:0,winsY:0,mode:'2p',judge:'std'};
+try{const s=JSON.parse(localStorage.getItem('furafura_save')); if(s) save=Object.assign(save,s);}catch(e){}
+const modeSel=document.getElementById('modeSel'), judgeSel=document.getElementById('judgeSel');
+modeSel.value=save.mode; judgeSel.value=save.judge;
+function persist(){save.mode=modeSel.value; save.judge=judgeSel.value; try{localStorage.setItem('furafura_save',JSON.stringify(save));}catch(e){} document.getElementById('winB').textContent=save.winsB; document.getElementById('winY').textContent=save.winsY;}
+persist();
+function judgeMN(){return save.judge==='strict'?{M:-2,N:2}:save.judge==='loose'?{M:0,N:1}:{M:-1,N:1};}
+
+// title data: lines 90-300 of the original listing
+const TITLE_LINES=[[45,50,115,55],[75,57,70,150],[150,50,140,150],[145,100,200,100],[205,50,195,150],[260,50,250,150],[250,150,305,150],[260,50,315,50],[257,100,305,100],[57,210,125,205],[125,205,65,270],[150,207,227,200],[150,227,227,218],[227,218,150,280],[270,210,338,205],[338,205,278,270],[360,207,437,200],[360,227,437,218],[437,218,360,280]];
+let state='title', game=null, titleColor=1, lastTitle=0, timer=null, explAnim=null;
+const held={yel:{x:0,y:0},blu:{x:0,y:0}}; // currently held direction (one axis value each, from keys/pads)
+const keymap={};
+function bindKey(code,player,axis,val){keymap[code]={player,axis,val};}
+// blue original: W up, A left, D right, X/S down
+bindKey('KeyW','blu','y',-1); bindKey('KeyA','blu','x',-1); bindKey('KeyD','blu','x',1); bindKey('KeyX','blu','y',1); bindKey('KeyS','blu','y',1);
+// yellow original: numpad 8/4/6/2/5, plus arrow keys for convenience
+bindKey('Numpad8','yel','y',-1); bindKey('Numpad4','yel','x',-1); bindKey('Numpad6','yel','x',1); bindKey('Numpad2','yel','y',1); bindKey('Numpad5','yel','y',1);
+bindKey('ArrowUp','yel','y',-1); bindKey('ArrowLeft','yel','x',-1); bindKey('ArrowRight','yel','x',1); bindKey('ArrowDown','yel','y',1);
+const pressed=new Set();
+function recomputeHeld(){
+  held.yel.x=0; held.yel.y=0; held.blu.x=0; held.blu.y=0;
+  pressed.forEach(code=>{const m=keymap[code]; if(m) held[m.player][m.axis]=m.val;});
+  padHeld.forEach(k=>{const [p,axis,val]=k.split(':'); held[p][axis]=+val;});
+}
+const padHeld=new Set();
+document.querySelectorAll('.pad button').forEach(btn=>{
+  const p=btn.dataset.p, d=btn.dataset.d;
+  const axis=(d==='left'||d==='right')?'x':'y';
+  const val=(d==='left'||d==='up')?-1:1;
+  const key=p+':'+axis+':'+val;
+  const on=e=>{e.preventDefault(); padHeld.add(key); recomputeHeld(); if(state!=='playing') startGame();};
+  const off=e=>{e.preventDefault(); padHeld.delete(key); recomputeHeld();};
+  btn.addEventListener('pointerdown',on);
+  btn.addEventListener('pointerup',off); btn.addEventListener('pointerleave',off); btn.addEventListener('pointercancel',off);
+});
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space'){e.preventDefault(); if(state!=='playing') startGame(); return;}
+  if(keymap[e.code]){e.preventDefault(); pressed.add(e.code); recomputeHeld();}
+});
+window.addEventListener('keyup',e=>{ if(keymap[e.code]){pressed.delete(e.code); recomputeHeld();} });
+document.getElementById('startBtn').addEventListener('click',()=>{ if(state!=='playing') startGame(); });
+document.getElementById('resetWins').addEventListener('click',()=>{save.winsB=0;save.winsY=0;persist();});
+modeSel.addEventListener('change',persist); judgeSel.addEventListener('change',persist);
+cv.addEventListener('pointerdown',()=>{ if(state!=='playing') startGame(); });
+
+function drawTitle(ts){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,640,400);
+  ctx.strokeStyle=PALETTE[titleColor]; ctx.lineWidth=2; ctx.beginPath();
+  TITLE_LINES.forEach(l=>{ctx.moveTo(l[0],l[1]); ctx.lineTo(l[2],l[3]);});
+  ctx.stroke();
+  ctx.fillStyle='#eeeeee'; ctx.font='16px monospace';
+  ctx.fillText('GAME OF',400,152);           // 190 LOCATE 50,9
+  ctx.fillText('PUSH SPACE KEY!',160,328);   // 300 LOCATE 20,20
+  ctx.fillStyle=PALETTE[titleColor];
+  ctx.font='28px monospace'; ctx.fillText('THE',45,40);
+  if(ts-lastTitle>420){titleColor=titleColor%7+1; lastTitle=ts;}
+}
+function drawHUD(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,640,15);
+  ctx.font='12px monospace';
+  ctx.fillStyle=PALETTE[5]; ctx.fillText('SPEED x=>'+game.blu.vx,0,12); ctx.fillText('y=>'+game.blu.vy,128,12);
+  ctx.fillStyle=PALETTE[6]; ctx.fillText('SPEED x=>'+game.yel.vx,400,12); ctx.fillText('y=>'+game.yel.vy,536,12);
+}
+function drawBorder(){
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,640,400);
+  // redraw from grid (wall + any trails) — used at start only
+  const img=ctx.createImageData(640,400);
+  for(let i=0;i<game.grid.length;i++){
+    const c=game.grid[i]; if(!c) continue;
+    const col=c===1?[0,0,238]:c===5?[0,238,238]:[238,238,0];
+    img.data[i*4]=col[0]; img.data[i*4+1]=col[1]; img.data[i*4+2]=col[2]; img.data[i*4+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+}
+function drawSeg(p, color){
+  ctx.strokeStyle=PALETTE[color]; ctx.lineWidth=1; ctx.beginPath();
+  ctx.moveTo(p.px,p.py); ctx.lineTo(p.x,p.y); ctx.stroke();
+}
+function startGame(){
+  save.mode=modeSel.value; save.judge=judgeSel.value; persist();
+  game=createGame(judgeMN());
+  drawBorder(); drawHUD();
+  state='playing';
+  if(timer) clearInterval(timer);
+  timer=setInterval(tick,33); // ~30fps: original interpreter loop pace approximation
+}
+function endExplosion(){
+  const ex=game.explosion; if(!ex) return;
+  // 860-910: 100 random lines / points from the loser's head
+  let i=0;
+  explAnim=setInterval(()=>{
+    for(let k=0;k<4 && i<100;k++,i++){
+      const I=i+1;
+      let bx,by;
+      do{ bx=ex.x+Math.random()*I*2-I; by=ex.y+Math.random()*I-I/2; }while(bx<0||by<0);
+      ctx.strokeStyle=PALETTE[Math.floor(Math.random()*8)]; ctx.beginPath(); ctx.moveTo(ex.x,ex.y); ctx.lineTo(bx,by); ctx.stroke();
+      const bbx=ex.x+Math.random()*I*5/2-I*5/4, bby=ex.y+Math.random()*I*3/2-I*3/4;
+      ctx.fillStyle=PALETTE[Math.floor(Math.random()*8)]; ctx.fillRect(bbx,bby,1,1);
+    }
+    if(i>=100){
+      clearInterval(explAnim);
+      ctx.fillStyle='#eeeeee'; ctx.font='16px monospace';
+      ctx.fillText('GAME OVER',216,136);                                        // 920 LOCATE 27,8
+      ctx.fillText(game.winner==='yel'?'  黄色の勝ち':'  青の勝ち',216,168);      // 930 LOCATE 27,10
+      ctx.fillText('Push space key!',184,200);                                   // 940 LOCATE 23,12
+      state='over';
+    }
+  },20);
+}
+function tick(){
+  if(state!=='playing'){clearInterval(timer); return;}
+  const input={yel:{x:held.yel.x,y:held.yel.y}, blu:{x:held.blu.x,y:held.blu.y}};
+  if(modeSel.value==='cpuY') input.yel=cpuInput(game,'yel');
+  if(modeSel.value==='cpuB') input.blu=cpuInput(game,'blu');
+  const py={x:game.yel.px,y:game.yel.py}, pb={x:game.blu.px,y:game.blu.py};
+  step(game,input);
+  // draw segments (positions after step; prev points kept in px/py before step were saved above)
+  ctx.strokeStyle=PALETTE[6]; ctx.beginPath(); ctx.moveTo(py.x,py.y); ctx.lineTo(game.yel.x,game.yel.y); ctx.stroke();
+  ctx.strokeStyle=PALETTE[5]; ctx.beginPath(); ctx.moveTo(pb.x,pb.y); ctx.lineTo(game.blu.x,game.blu.y); ctx.stroke();
+  drawHUD();
+  if(game.over){
+    clearInterval(timer);
+    if(game.winner==='yel') save.winsY++; else save.winsB++;
+    persist();
+    endExplosion();
+  }
+}
+function loop(ts){ if(state==='title') drawTitle(ts); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
